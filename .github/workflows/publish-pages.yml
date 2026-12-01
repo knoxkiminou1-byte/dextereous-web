@@ -33,19 +33,28 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Remove any stale committed build output
+        run: rm -rf source/artifacts/barber-lounge/dist source/dist
       - name: Install dependencies
         working-directory: source
         run: pnpm install --frozen-lockfile || pnpm install
-      - name: Build application
+      - name: Build application (vite directly, so the base path is honored)
         working-directory: source
-        run: pnpm --filter @workspace/barber-lounge run build -- --base="$PAGES_BASE"
-      - name: Resolve output and add SPA fallback
+        run: pnpm --filter @workspace/barber-lounge exec vite build --config vite.config.ts --base="$PAGES_BASE"
+      - name: Resolve output, fix absolute media paths, add SPA fallback
         run: |
           OUT=""
-          for d in artifacts/barber-lounge/dist artifacts/barber-lounge/dist/public dist client/dist dist/public; do
-            if [ -f "source/$d/index.html" ]; then OUT="source/$d"; fi
+          for d in artifacts/barber-lounge/dist artifacts/barber-lounge/dist/public dist; do
+            if [ -f "source/$d/index.html" ] && grep -q "assets/" "source/$d/index.html"; then OUT="source/$d"; fi
           done
+          if [ -z "$OUT" ]; then
+            for d in artifacts/barber-lounge/dist artifacts/barber-lounge/dist/public dist; do
+              if [ -f "source/$d/index.html" ]; then OUT="source/$d"; fi
+            done
+          fi
           test -n "$OUT" || { echo "No build output found"; find source -maxdepth 4 -name index.html | head; exit 1; }
+          grep -rl '"/images/' "$OUT" | xargs -r sed -i "s|\"/images/|\"${PAGES_BASE}images/|g"
+          grep -rl '"/videos/' "$OUT" | xargs -r sed -i "s|\"/videos/|\"${PAGES_BASE}videos/|g"
           cp "$OUT/index.html" "$OUT/404.html"
           touch "$OUT/.nojekyll"
           echo "OUT=$OUT" >> "$GITHUB_ENV"
